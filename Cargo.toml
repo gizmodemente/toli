@@ -3,18 +3,21 @@ members = ["macro_toli"]
 
 [package]
 name = "toli"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 description = "A Rust library for generating callable tools from functions to be used in Large Language Models (LLMs) or other systems, with JSON argument parsing and doc comment integration."
 repository = "https://github.com/gizmodemente/toli"
-documentation = "https://docs.rs/toli/0.4.1/toli/"
+documentation = "https://docs.rs/toli/0.5.0/toli/"
 keywords = ["macro", "tool", "ai", "json"]
 categories = ["development-tools", "api-bindings"]
 
 [dependencies]
-serde_json = "1.0"
-macro_toli = { version = "0.4.1", path = "macro_toli" }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+macro_toli = { version = "0.5.0", path = "macro_toli" }
 async-trait = "0.1.80"
 serde = { version = "1.0.228", features = ["derive"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }

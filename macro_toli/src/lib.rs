@@ -1,20 +1,25 @@
 //! # macro_toli
 //!
-//! `macro_toli` is a procedural macro crate that provides the `#[tool]` attribute macro.
-//! This macro simplifies the process of defining AI tools by automatically generating
-//! the necessary `IATool` implementation for a given Rust function.
+//! `macro_toli` is a procedural macro crate that provides the `#[tool]` and `#[async_tool]`
+//! attribute macros. They define AI tools by generating the `IATool` or `IAAsyncTool`
+//! implementation for a Rust function. Use them through the re-exports of the `toli` crate.
 //!
-//! It handles:
+//! They handle:
 //! - Parsing function signatures to determine tool arguments and their types.
 //! - Extracting documentation comments to use as tool and argument descriptions.
-//! - Generating a struct that implements the `toli::IATool` trait.
-//! - Managing the conversion between a JSON `String` and native Rust types
-//!   for function calls and return values.
+//! - Generating a struct that implements the matching trait.
+//! - Converting the arguments, received as a JSON `String`, into the types of the function.
 //!
 use proc_macro::TokenStream;
-use quote::{format_ident, quote};
+use proc_macro2::{Span, TokenStream as TokenStream2};
+use quote::{format_ident, quote, quote_spanned};
 use std::collections::HashMap;
-use syn::{Expr, FnArg, ItemFn, Lit, LitStr, Meta, Pat, ReturnType, Type, parse_macro_input};
+use syn::ext::IdentExt;
+use syn::spanned::Spanned;
+use syn::{
+    Expr, FnArg, Ident, ItemFn, Lit, LitStr, Meta, Pat, PatType, ReturnType, Type,
+    parse_macro_input,
+};
 
 // Helper function to format snake_case to "Capitalized words with spaces"
 fn format_name_for_description(s: &str) -> String {
@@ -29,10 +34,14 @@ fn format_name_for_description(s: &str) -> String {
     }
 }
 
+/// Returns the name without the `r#` prefix of raw identifiers, as the model must see it.
+fn plain_name(ident: &Ident) -> String {
+    ident.unraw().to_string()
+}
+
 /// Generates the UpperCamelCase struct name from a snake_case function name.
 fn generate_tool_struct_name(fn_name: &syn::Ident) -> syn::Ident {
-    let tool_struct_name_str = fn_name
-        .to_string()
+    let tool_struct_name_str = plain_name(fn_name)
         .split('_')
         .map(|s| {
             let mut c = s.chars();
@@ -80,7 +89,6 @@ fn parse_function_docs(
             .any(|&header| trimmed_line.starts_with(header))
         {
             current_section_is_ignorable = true;
-            in_parameters_section = false;
             continue;
         }
 
@@ -111,228 +119,171 @@ fn parse_function_docs(
 
     let fn_description = fn_description_lines.join(" ");
     let fn_description = if fn_description.is_empty() {
-        format_name_for_description(&fn_name.to_string())
+        format_name_for_description(&plain_name(fn_name))
     } else {
         fn_description
     };
-    let fn_description_literal = LitStr::new(&fn_description, proc_macro2::Span::call_site());
+    let fn_description_literal = LitStr::new(&fn_description, Span::call_site());
 
     (fn_description_literal, arg_descriptions_map)
 }
 
-/// Processes function arguments to generate code for argument extraction and tool definition.
-fn process_function_arguments(
-    input_fn: &ItemFn,
-    arg_descriptions_map: &HashMap<String, String>,
-    macro_name: &str, // Added macro_name for better error messages
-) -> Result<
-    (
-        proc_macro2::TokenStream,
-        proc_macro2::TokenStream,
-        proc_macro2::TokenStream,
-    ),
-    TokenStream,
-> {
-    let mut args_map_creation = quote! {};
-    let mut call_args = quote! {};
-    let mut generated_arg_inserts = quote! {};
+/// Returns the name and type of every typed argument of the function.
+fn typed_arguments(input_fn: &ItemFn) -> syn::Result<Vec<(&Ident, &Type)>> {
+    input_fn
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|arg| match arg {
+            FnArg::Typed(pat_type) => Some(name_and_type(pat_type)),
+            FnArg::Receiver(_) => None,
+        })
+        .collect()
+}
 
-    for arg in &input_fn.sig.inputs {
-        if let FnArg::Typed(pat_type) = arg {
-            let arg_name = if let Pat::Ident(pat_ident) = &*pat_type.pat {
-                &pat_ident.ident
-            } else {
-                return Err(
-                    syn::Error::new_spanned(pat_type, "Unsupported argument pattern")
-                        .to_compile_error()
-                        .into(),
-                );
-            };
-            let original_arg_type = &pat_type.ty;
-            let mut is_optional = false;
-            let mut is_vec = false;
-            let mut type_for_arg_type_enum: &Type = original_arg_type; // This will be the innermost type for ArgumentType enum
-            let mut type_for_conversion: &Type = original_arg_type; // This is the type WrappedData converts into
-
-            // Check for Option<T>
-            if let Type::Path(type_path) = &**original_arg_type {
-                if type_path.path.segments.len() == 1 {
-                    let segment = &type_path.path.segments[0];
-                    if segment.ident == "Option" {
-                        is_optional = true;
-                        if let syn::PathArguments::AngleBracketed(angle_args) = &segment.arguments {
-                            if let Some(syn::GenericArgument::Type(inner_ty)) =
-                                angle_args.args.first()
-                            {
-                                type_for_conversion = inner_ty; // If Option<T>, WrappedData converts to T
-                                type_for_arg_type_enum = inner_ty; // Start checking T for Vec<U>
-                            } else {
-                                return Err(syn::Error::new_spanned(original_arg_type, "Option must have a generic type argument, e.g., Option<String>").to_compile_error().into());
-                            }
-                        } else {
-                            return Err(syn::Error::new_spanned(
-                                original_arg_type,
-                                "Option must have angle bracketed arguments",
-                            )
-                            .to_compile_error()
-                            .into());
-                        }
-                    }
-                }
-            }
-
-            // Check if the *effective* type (after unwrapping Option) is Vec<U>
-            if let Type::Path(type_path) = type_for_arg_type_enum {
-                if type_path.path.segments.len() == 1 && type_path.path.segments[0].ident == "Vec" {
-                    is_vec = true;
-                    if let syn::PathArguments::AngleBracketed(angle_args) =
-                        &type_path.path.segments[0].arguments
-                    {
-                        if let Some(syn::GenericArgument::Type(vec_inner_ty)) =
-                            angle_args.args.first()
-                        {
-                            type_for_arg_type_enum = vec_inner_ty; // Now type_for_arg_type_enum is U from Vec<U>
-                        } else {
-                            return Err(syn::Error::new_spanned(
-                                original_arg_type,
-                                "Vec must have a generic type argument, e.g., Vec<String>",
-                            )
-                            .to_compile_error()
-                            .into());
-                        }
-                    } else {
-                        return Err(syn::Error::new_spanned(
-                            original_arg_type,
-                            "Vec must have angle bracketed arguments",
-                        )
-                        .to_compile_error()
-                        .into());
-                    }
-                }
-            }
-
-            let arg_type_enum_variant;
-
-            if let Type::Path(type_path) = type_for_arg_type_enum {
-                let type_name = type_path.path.segments.last().unwrap().ident.to_string();
-
-                let base_arg_type_enum = match type_name.as_str() {
-                    "i8" => quote! { toli::ArgumentType::I8 },
-                    "u8" => quote! { toli::ArgumentType::U8 },
-                    "i16" => quote! { toli::ArgumentType::I16 },
-                    "u16" => quote! { toli::ArgumentType::U16 },
-                    "i32" => quote! { toli::ArgumentType::I32 },
-                    "u32" => quote! { toli::ArgumentType::U32 },
-                    "i64" => quote! { toli::ArgumentType::I64 },
-                    "u64" => quote! { toli::ArgumentType::U64 },
-                    "String" => quote! { toli::ArgumentType::Text },
-                    "bool" => quote! { toli::ArgumentType::Boolean },
-                    "f64" => quote! { toli::ArgumentType::Float },
-                    _ => return Err(syn::Error::new_spanned(type_for_arg_type_enum, format!("Unsupported argument type '{}' for {} macro. Only integer types (i8..u64), String, bool, f64, Vec<T>, and Option<T> of these types are supported.", type_name, macro_name)).to_compile_error().into()),
-                };
-
-                if is_vec {
-                    arg_type_enum_variant =
-                        quote! { toli::ArgumentType::Vec(Box::new(#base_arg_type_enum)) };
-                } else {
-                    arg_type_enum_variant = base_arg_type_enum;
-                }
-            } else {
-                return Err(syn::Error::new_spanned(type_for_arg_type_enum, format!("Unsupported argument type for {} macro. Only integer types (i8..u64), String, bool, f64, Vec<T>, and Option<T> of these types are supported.", macro_name)).to_compile_error().into());
-            }
-
-            // Determine if the target type for try_from is a primitive integer
-            let is_primitive_integer = if let Type::Path(type_path) = type_for_conversion {
-                let type_name = type_path.path.segments.last().unwrap().ident.to_string();
-                matches!(
-                    type_name.as_str(),
-                    "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64"
-                )
-            } else {
-                false
-            };
-
-            let conversion_code = if is_primitive_integer {
-                quote! {
-                    match wrapped_data.clone() {
-                        toli::WrappedData::Number(wrapped_int_val) => {
-                            let wrapped_int_for_err = wrapped_int_val.clone();
-                            <#type_for_conversion as std::convert::TryFrom<toli::WrappedInt>>::try_from(wrapped_int_val)
-                                .expect(&format!("Integer conversion error for argument '{}': expected {}, got {:?}", stringify!(#arg_name), stringify!(#type_for_conversion), wrapped_int_for_err))
-                        },
-                        _ => panic!("Type mismatch for argument '{}'. Expected {}, got {:?}", stringify!(#arg_name), stringify!(#original_arg_type), wrapped_data),
-                    }
-                }
-            } else {
-                quote! {
-                    <#type_for_conversion as std::convert::TryFrom<toli::WrappedData>>::try_from(wrapped_data.clone())
-                        .expect(&format!("Type mismatch for argument '{}'. Expected {}, got {:?}", stringify!(#arg_name), stringify!(#original_arg_type), wrapped_data))
-                }
-            };
-
-            let arg_extraction_code = if is_optional {
-                quote! {
-                    match args.get(stringify!(#arg_name)) {
-                        Some(toli::WrappedData::None) | None => None,
-                        Some(wrapped_data) => {
-                            Some(#conversion_code)
-                        },
-                    }
-                }
-            } else {
-                quote! {
-                    match args.get(stringify!(#arg_name)) {
-                        Some(toli::WrappedData::None) => panic!("Required argument '{}' cannot be null.", stringify!(#arg_name)),
-                        Some(wrapped_data) => {
-                            #conversion_code
-                        },
-                        None => panic!("Missing required argument '{}'", stringify!(#arg_name)),
-                    }
-                }
-            };
-
-            args_map_creation = quote! {
-                #args_map_creation
-                let #arg_name: #original_arg_type = {
-                    #arg_extraction_code
-                };
-            };
-            call_args = quote! { #call_args #arg_name, };
-
-            let arg_desc_for_this_arg = arg_descriptions_map.get(&arg_name.to_string());
-            let arg_desc_literal = if let Some(desc) = arg_desc_for_this_arg {
-                LitStr::new(desc, proc_macro2::Span::call_site())
-            } else {
-                let default_desc = format_name_for_description(&arg_name.to_string());
-                LitStr::new(&default_desc, proc_macro2::Span::call_site())
-            };
-
-            let required_literal = if is_optional {
-                quote! { false }
-            } else {
-                quote! { true }
-            };
-
-            generated_arg_inserts = quote! {
-                #generated_arg_inserts
-                arguments.insert(stringify!(#arg_name).to_string(), toli::IAArgument {
-                    name: stringify!(#arg_name).to_string(),
-                    description: #arg_desc_literal.to_string(),
-                    arg_type: #arg_type_enum_variant,
-                    required: #required_literal,
-                });
-            };
-        }
+fn name_and_type(pat_type: &PatType) -> syn::Result<(&Ident, &Type)> {
+    match &*pat_type.pat {
+        Pat::Ident(pat_ident) => Ok((&pat_ident.ident, &pat_type.ty)),
+        pattern => Err(syn::Error::new_spanned(
+            pattern,
+            "Unsupported argument pattern",
+        )),
     }
-    Ok((args_map_creation, call_args, generated_arg_inserts))
+}
+
+/// Returns a variable of the generated code. Its span hides it from user code, so it cannot
+/// clash with a function of the same name.
+fn hidden_variable(name: &str) -> Ident {
+    Ident::new(name, Span::mixed_site())
+}
+
+/// Returns the parameter of `call` that receives the JSON text.
+fn json_input_variable() -> Ident {
+    hidden_variable("json_string_args")
+}
+
+/// Returns the variable that holds the parsed arguments.
+fn parsed_arguments_variable() -> Ident {
+    hidden_variable("args")
+}
+
+/// Generates the expression that reads one argument of the original function.
+fn call_argument(name: &Ident, ty: &Type) -> TokenStream2 {
+    let args = parsed_arguments_variable();
+    let name = plain_name(name);
+    // The span of the user's type makes unsupported type errors point at it.
+    quote_spanned! {ty.span()=> #args.get::<#ty>(#name)? }
+}
+
+/// Generates the body of the `call` method.
+fn call_body(input_fn: &ItemFn, arguments: &[(&Ident, &Type)], kind: ToolKind) -> TokenStream2 {
+    let fn_name = &input_fn.sig.ident;
+    let call_arguments = arguments.iter().map(|(name, ty)| call_argument(name, ty));
+    let await_call = match kind {
+        ToolKind::Sync => quote! {},
+        ToolKind::Async => quote! { .await },
+    };
+    // Without arguments the input is still validated, but binding it would be unused.
+    let binding = if arguments.is_empty() {
+        quote! {}
+    } else {
+        let args = parsed_arguments_variable();
+        quote! { let #args = }
+    };
+
+    let json_input = json_input_variable();
+
+    quote! {
+        #binding toli::ToolArguments::parse(&#json_input)?;
+        Ok(#fn_name(#(#call_arguments),*) #await_call)
+    }
+}
+
+/// Generates the `(name, toli::IAArgument)` entry that describes one argument.
+fn argument_definition(
+    name: &Ident,
+    ty: &Type,
+    descriptions: &HashMap<String, String>,
+) -> TokenStream2 {
+    let name = plain_name(name);
+    let description = descriptions
+        .get(&name)
+        .cloned()
+        .unwrap_or_else(|| format_name_for_description(&name));
+    let arg_type = quote_spanned! {ty.span()=> <#ty as toli::ToolArgument>::argument_type() };
+    let required = quote_spanned! {ty.span()=> <#ty as toli::ToolArgument>::REQUIRED };
+
+    quote! {
+        (#name.to_string(), toli::IAArgument {
+            name: #name.to_string(),
+            description: #description.to_string(),
+            arg_type: #arg_type,
+            required: #required,
+        })
+    }
 }
 
 /// Determines the original return type of the function.
-fn get_original_return_type(input_fn: &ItemFn) -> proc_macro2::TokenStream {
+fn get_original_return_type(input_fn: &ItemFn) -> TokenStream2 {
     match &input_fn.sig.output {
         ReturnType::Default => quote! { () },
         ReturnType::Type(_, ty) => quote! { #ty },
     }
+}
+
+/// The kind of trait that a tool implements.
+#[derive(Clone, Copy)]
+enum ToolKind {
+    Sync,
+    Async,
+}
+
+/// Generates the original function, its tool struct and the trait implementation.
+fn expand_tool(input_fn: &ItemFn, kind: ToolKind) -> syn::Result<TokenStream2> {
+    let fn_name = &input_fn.sig.ident;
+    let tool_name = plain_name(fn_name);
+    let tool_struct_name = generate_tool_struct_name(fn_name);
+    let (fn_description_literal, arg_descriptions_map) = parse_function_docs(input_fn, fn_name);
+    let arguments = typed_arguments(input_fn)?;
+    let argument_definitions = arguments
+        .iter()
+        .map(|(name, ty)| argument_definition(name, ty, &arg_descriptions_map));
+    let original_return_type = get_original_return_type(input_fn);
+    let body = call_body(input_fn, &arguments, kind);
+    let json_input = json_input_variable();
+    let struct_doc = format!("Tool that calls the `{tool_name}` function.");
+    let (trait_header, asyncness) = match kind {
+        ToolKind::Sync => (quote! { impl toli::IATool }, quote! {}),
+        ToolKind::Async => (
+            quote! { #[toli::async_trait] impl toli::IAAsyncTool },
+            quote! { async },
+        ),
+    };
+
+    Ok(quote! {
+        #input_fn
+        #[doc = #struct_doc]
+        pub struct #tool_struct_name;
+
+        #trait_header for #tool_struct_name {
+            type OriginalReturnType = #original_return_type;
+
+            #asyncness fn call(
+                &self,
+                #json_input: String,
+            ) -> std::result::Result<Self::OriginalReturnType, toli::ToolError> {
+                #body
+            }
+
+            fn get_description(&self) -> toli::IAToolDefinition {
+                toli::IAToolDefinition {
+                    name: #tool_name.to_string(),
+                    description: #fn_description_literal.to_string(),
+                    arguments: std::collections::HashMap::from([#(#argument_definitions),*]),
+                }
+            }
+        }
+    })
 }
 
 /// Attribute macro to transform a standard Rust function into an AI tool.
@@ -341,10 +292,11 @@ fn get_original_return_type(input_fn: &ItemFn) -> proc_macro2::TokenStream {
 /// allowing the function to be exposed and called by AI models.
 ///
 /// # Usage
-/// Apply `#[tool]` to a public function. The function's arguments and return type
-/// must be one of the supported types: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
-/// `String`, `bool`, `f64`, `Vec<T>` (where `T` is one of the primitive types above),
-/// or `Option<T>` where `T` is one of the supported types.
+/// Apply `#[tool]` to a function. The argument types
+/// must implement `toli::ToolArgument`: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
+/// `f64`, `bool`, `String`, and `Vec<T>` or `Option<T>` of a supported type. The return type
+/// must implement `serde::Serialize` to be registered in a `toli::ToolSet`. It must also be
+/// a public type, because the generated struct is public and exposes it.
 ///
 /// Documentation comments (`///`) on the function will be used as the tool's description.
 /// Argument descriptions can be provided within the function's doc comment under a
@@ -371,61 +323,24 @@ fn get_original_return_type(input_fn: &ItemFn) -> proc_macro2::TokenStream {
 /// - A new struct named `AddNumbersTool`.
 /// - An `impl toli::IATool for AddNumbersTool` block, which:
 ///   - Implements `call` to parse a JSON `String` into native types,
-///     call `add_numbers`, and returns the result.
+///     call `add_numbers`, and return its result or a `toli::ToolError`.
 ///   - Implements `get_description` to provide `toli::IAToolDefinition` based on
 ///     the function's name, doc comments, and argument types.
 ///
-/// # Panics
-/// - If an argument type or return type is not supported.
-/// - If a required argument is missing during a `call`.
-/// - If a type mismatch occurs during argument conversion in a `call`.
+/// # Errors
+/// The macro reports a compile error for unsupported argument patterns, and the compiler
+/// reports one for argument types that do not implement `toli::ToolArgument`.
+///
+/// The generated `call` returns `Result<_, toli::ToolError>`, with an error if the input is
+/// not a valid JSON object, a required argument is missing or `null`, or a value cannot be
+/// converted to its expected type.
 #[proc_macro_attribute]
 pub fn tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_fn = parse_macro_input!(item as ItemFn);
 
-    let fn_name = &input_fn.sig.ident;
-    let tool_struct_name = generate_tool_struct_name(fn_name);
-    let original_fn_name = &input_fn.sig.ident;
-
-    let (fn_description_literal, arg_descriptions_map) = parse_function_docs(&input_fn, fn_name);
-
-    let (args_map_creation, call_args, generated_arg_inserts) =
-        match process_function_arguments(&input_fn, &arg_descriptions_map, "tool") {
-            Ok(val) => val,
-            Err(e) => return e,
-        };
-
-    let original_return_type = get_original_return_type(&input_fn);
-
-    let expanded = quote! {
-        #input_fn
-        pub struct #tool_struct_name;
-
-        impl toli::IATool for #tool_struct_name {
-            type OriginalReturnType = #original_return_type;
-
-            fn call(&self,  json_string_args: String) -> Self::OriginalReturnType {
-                let args = self.parse_json_args(json_string_args);
-                use std::convert::TryInto; // Ensure TryInto is in scope
-                #args_map_creation
-                let result = #original_fn_name(#call_args);
-                result
-            }
-
-            fn get_description(&self) -> toli::IAToolDefinition {
-                let mut arguments = std::collections::HashMap::new();
-                #generated_arg_inserts
-
-                toli::IAToolDefinition {
-                    name: stringify!(#fn_name).to_string(),
-                    description: #fn_description_literal.to_string(),
-                    arguments,
-                }
-            }
-        }
-    };
-
-    expanded.into()
+    expand_tool(&input_fn, ToolKind::Sync)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 /// Attribute macro to transform an asynchronous Rust function into an AI tool.
@@ -434,10 +349,11 @@ pub fn tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// allowing the async function to be exposed and called by AI models.
 ///
 /// # Usage
-/// Apply `#[async_tool]` to a public `async` function. The function's arguments and return type
-/// must be one of the supported types: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
-/// `String`, `bool`, `f64`, `Vec<T>` (where `T` is one of the primitive types above),
-/// or `Option<T>` where `T` is one of the supported types.
+/// Apply `#[async_tool]` to an `async` function. The argument types
+/// must implement `toli::ToolArgument`: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
+/// `f64`, `bool`, `String`, and `Vec<T>` or `Option<T>` of a supported type. The return type
+/// must implement `serde::Serialize` to be registered in a `toli::ToolSet`. It must also be
+/// a public type, because the generated struct is public and exposes it.
 ///
 /// Documentation comments (`///`) on the function will be used as the tool's description.
 /// Argument descriptions can be provided within the function's doc comment under a
@@ -465,62 +381,24 @@ pub fn tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - A new struct named `FetchDataTool`.
 /// - An `impl toli::IAAsyncTool for FetchDataTool` block, which:
 ///   - Implements `call` to parse a JSON `String` into native types,
-///     `await` the call to `fetch_data`, and returns the result.
+///     `await` the call to `fetch_data`, and return its result or a `toli::ToolError`.
 ///   - Implements `get_description` to provide `toli::IAToolDefinition` based on
 ///     the function's name, doc comments, and argument types.
 ///
-/// # Panics
-/// - If an argument type or return type is not supported.
-/// - If a required argument is missing during a `call`.
-/// - If a type mismatch occurs during argument conversion in a `call`.
+/// # Errors
+/// The macro reports a compile error for unsupported argument patterns, and the compiler
+/// reports one for argument types that do not implement `toli::ToolArgument`.
+///
+/// The generated `call` returns `Result<_, toli::ToolError>`, with an error if the input is
+/// not a valid JSON object, a required argument is missing or `null`, or a value cannot be
+/// converted to its expected type.
 #[proc_macro_attribute]
 pub fn async_tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_fn = parse_macro_input!(item as ItemFn);
 
-    let fn_name = &input_fn.sig.ident;
-    let tool_struct_name = generate_tool_struct_name(fn_name);
-    let original_fn_name = &input_fn.sig.ident;
-
-    let (fn_description_literal, arg_descriptions_map) = parse_function_docs(&input_fn, fn_name);
-
-    let (args_map_creation, call_args, generated_arg_inserts) =
-        match process_function_arguments(&input_fn, &arg_descriptions_map, "async_tool") {
-            Ok(val) => val,
-            Err(e) => return e,
-        };
-
-    let original_return_type = get_original_return_type(&input_fn);
-
-    let expanded = quote! {
-        #input_fn
-        pub struct #tool_struct_name;
-
-        #[toli::async_trait]
-        impl toli::IAAsyncTool for #tool_struct_name {
-            type OriginalReturnType = #original_return_type;
-
-            async fn call(&self,  json_string_args: String) -> Self::OriginalReturnType {
-                let args = self.parse_json_args(json_string_args);
-                use std::convert::TryInto; // Ensure TryInto is in scope
-                #args_map_creation
-                let result = #original_fn_name(#call_args).await;
-                result
-            }
-
-            fn get_description(&self) -> toli::IAToolDefinition {
-                let mut arguments = std::collections::HashMap::new();
-                #generated_arg_inserts
-
-                toli::IAToolDefinition {
-                    name: stringify!(#fn_name).to_string(),
-                    description: #fn_description_literal.to_string(),
-                    arguments,
-                }
-            }
-        }
-    };
-
-    expanded.into()
+    expand_tool(&input_fn, ToolKind::Async)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 #[cfg(test)]

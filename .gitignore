@@ -1,9 +1,9 @@
-# Archivos de compilación y directorios
+# Build files and directories
 /target/
 
-# Dependencias de Cargo
+# Cargo dependencies
 Cargo.lock
 
-# Archivos de IDE (ej. IntelliJ IDEA, VS Code)
+# IDE files (e.g. IntelliJ IDEA, VS Code)
 .idea/
 .vscode/

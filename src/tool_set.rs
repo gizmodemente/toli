@@ -1,4 +1,4 @@
-use crate::{IAAsyncTool, IATool, IAToolDefinition};
+use crate::{IAAsyncTool, IATool, IAToolDefinition, ToolError};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -8,18 +8,17 @@ use std::sync::Arc;
 
 /// A type alias for a boxed closure that handles a synchronous tool call.
 ///
-/// The closure takes a `serde_json::Value` (representing the arguments)
-/// and returns a `Result<String, String>` where `Ok(json_string)` is the
-/// serialized result of the tool, and `Err(error_message)` if something went wrong.
-pub type ToolHandler = Box<dyn Fn(Value) -> Result<String, String> + Send + Sync + 'static>;
+/// The closure takes the arguments as a `serde_json::Value`, either an object or a string
+/// that contains the JSON object, and returns the serialized result of the tool or a
+/// [`ToolError`].
+pub type ToolHandler = Box<dyn Fn(Value) -> Result<String, ToolError> + Send + Sync + 'static>;
 
 /// A type alias for a boxed closure that handles an asynchronous tool call.
 ///
-/// The closure takes a `serde_json::Value` (representing the arguments)
-/// and returns a `Pin<Box<dyn Future<Output = Result<String, String>> + Send>>`
-/// which resolves to the serialized result of the tool, or an error message.
+/// The closure takes the same arguments as a [`ToolHandler`] and returns a future
+/// which resolves to the serialized result of the tool or a [`ToolError`].
 pub type AsyncToolHandler = Box<
-    dyn Fn(Value) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+    dyn Fn(Value) -> Pin<Box<dyn Future<Output = Result<String, ToolError>> + Send>>
         + Send
         + Sync
         + 'static,
@@ -27,18 +26,21 @@ pub type AsyncToolHandler = Box<
 
 /// Serializes a tool's result into a JSON string.
 ///
-/// If serialization fails, it returns a predefined error message.
-///
 /// # Arguments
 /// * `result` - The value to be serialized, must implement `serde::Serialize`.
 ///
-/// # Returns
-/// A `Result<String, String>` containing the JSON string on success,
-/// or an error message on failure.
-pub fn serialize_tool_result<T: Serialize>(result: T) -> Result<String, String> {
-    match serde_json::to_string(&result) {
-        Ok(json_string) => Ok(json_string),
-        Err(_) => Err("{ \"error\": \"Cannot serialize tool result\"}".to_string()),
+/// # Errors
+/// Returns [`ToolError::SerializeResult`] if the value cannot be serialized.
+pub fn serialize_tool_result<T: Serialize>(result: T) -> Result<String, ToolError> {
+    serde_json::to_string(&result).map_err(ToolError::SerializeResult)
+}
+
+/// Returns the JSON text of the arguments. Some APIs, such as OpenAI's, send them
+/// already encoded as a string.
+fn arguments_to_json(arguments: Value) -> String {
+    match arguments {
+        Value::String(json) => json,
+        other => other.to_string(),
     }
 }
 
@@ -64,7 +66,7 @@ where
     let name = tool_instance.get_description().name.clone();
 
     let handler = Box::new(move |args: Value| {
-        let result = tool_instance.call(args.to_string());
+        let result = tool_instance.call(arguments_to_json(args))?;
         serialize_tool_result(result)
     });
 
@@ -91,19 +93,14 @@ where
     T::OriginalReturnType: Serialize,
 {
     let name = tool_instance.get_description().name.clone();
-    let arc_tool_instance = Arc::new(tool_instance); // Wrap in Arc
+    let tool = Arc::new(tool_instance);
 
-    let handler = Box::new(move |args: Value| {
-        // Clone the Arc for each call, then move the clone into the async block
-        let cloned_arc_tool_instance = arc_tool_instance.clone();
-        let future = async move {
-            let result = cloned_arc_tool_instance.call(args.to_string()).await;
+    let handler: AsyncToolHandler = Box::new(move |args: Value| {
+        let tool = Arc::clone(&tool);
+        Box::pin(async move {
+            let result = tool.call(arguments_to_json(args)).await?;
             serialize_tool_result(result)
-        };
-        // Explicitly box the `impl Future` as a `dyn Future` trait object, then pin it.
-        let boxed_dyn_future: Box<dyn Future<Output = Result<String, String>> + Send> =
-            Box::new(future);
-        Pin::from(boxed_dyn_future)
+        })
     });
 
     (name, handler)
@@ -141,6 +138,9 @@ impl<D: IADescriptor> ToolSet<D> {
 
     /// Adds a new synchronous tool to the `ToolSet`.
     ///
+    /// It replaces any earlier tool, synchronous or asynchronous, registered under the
+    /// same name.
+    ///
     /// # Arguments
     /// * `tool_instance` - An instance of the synchronous tool.
     pub fn add_tool<T>(&mut self, tool_instance: T)
@@ -150,12 +150,16 @@ impl<D: IADescriptor> ToolSet<D> {
     {
         let definition = tool_instance.get_description();
         let (name, handler) = create_tool_handler(tool_instance);
+        self.async_handlers.remove(&name);
         self.sync_handlers.insert(name.clone(), handler);
         self.tool_descriptors
             .insert(name, D::from_ai_tool_definition(definition));
     }
 
     /// Adds a new asynchronous tool to the `ToolSet`.
+    ///
+    /// It replaces any earlier tool, synchronous or asynchronous, registered under the
+    /// same name.
     ///
     /// # Arguments
     /// * `tool_instance` - An instance of the asynchronous tool.
@@ -166,6 +170,7 @@ impl<D: IADescriptor> ToolSet<D> {
     {
         let definition = tool_instance.get_description();
         let (name, handler) = create_async_tool_handler(tool_instance);
+        self.sync_handlers.remove(&name);
         self.async_handlers.insert(name.clone(), handler);
         self.tool_descriptors
             .insert(name, D::from_ai_tool_definition(definition));
@@ -178,12 +183,17 @@ impl<D: IADescriptor> ToolSet<D> {
     ///
     /// # Arguments
     /// * `function_name` - The name of the tool to call.
-    /// * `args` - The arguments for the tool, as a `serde_json::Value`.
+    /// * `args` - The arguments for the tool, as a `serde_json::Value` that is either an
+    ///   object or a string that contains the JSON object.
     ///
     /// # Returns
-    /// A `Result<String, String>` containing the serialized tool result on success, or a predefined error message if the tool is
-    /// not found or the handler fails.
-    pub async fn dispatch(&self, function_name: String, args: Value) -> Result<String, String> {
+    /// The serialized result of the tool.
+    ///
+    /// # Errors
+    /// Returns [`ToolError::UnknownTool`] if no tool is registered under `function_name`,
+    /// and the [`ToolError`] of the call if the arguments are rejected or the result cannot
+    /// be serialized.
+    pub async fn dispatch(&self, function_name: String, args: Value) -> Result<String, ToolError> {
         if let Some(handler) = self.sync_handlers.get(&function_name) {
             // Found a synchronous handler
             handler(args)
@@ -191,7 +201,9 @@ impl<D: IADescriptor> ToolSet<D> {
             // Found an asynchronous handler
             handler(args).await
         } else {
-            Err("{ \"error\": \"Tool not found or cannot be dispatched\"}".to_string())
+            Err(ToolError::UnknownTool {
+                name: function_name,
+            })
         }
     }
 
