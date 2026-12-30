@@ -11,29 +11,28 @@
 //! - Managing the conversion between a JSON `String` and native Rust types
 //!   for function calls and return values.
 //!
-use quote::{quote, format_ident};
-use syn::{parse_macro_input, ItemFn, FnArg, Pat, Type, ReturnType, LitStr, Expr, Lit, Meta};
 use proc_macro::TokenStream;
+use quote::{format_ident, quote};
 use std::collections::HashMap;
+use syn::{Expr, FnArg, ItemFn, Lit, LitStr, Meta, Pat, ReturnType, Type, parse_macro_input};
 
 // Helper function to format snake_case to "Capitalized words with spaces"
 fn format_name_for_description(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         None => String::new(),
-        Some(f) => f.to_uppercase().collect::<String>() + {
-            c.map(|l| if l == '_' {
-                ' '
-            } else {
-                l
-            })
-        }.collect::<String>().as_str(),
+        Some(f) => {
+            f.to_uppercase().collect::<String>() + { c.map(|l| if l == '_' { ' ' } else { l }) }
+                .collect::<String>()
+                .as_str()
+        }
     }
 }
 
 /// Generates the UpperCamelCase struct name from a snake_case function name.
 fn generate_tool_struct_name(fn_name: &syn::Ident) -> syn::Ident {
-    let tool_struct_name_str = fn_name.to_string()
+    let tool_struct_name_str = fn_name
+        .to_string()
         .split('_')
         .map(|s| {
             let mut c = s.chars();
@@ -47,7 +46,10 @@ fn generate_tool_struct_name(fn_name: &syn::Ident) -> syn::Ident {
 }
 
 /// Parses function documentation comments to extract the function description and argument descriptions.
-fn parse_function_docs(input_fn: &ItemFn, fn_name: &syn::Ident) -> (LitStr, HashMap<String, String>) {
+fn parse_function_docs(
+    input_fn: &ItemFn,
+    fn_name: &syn::Ident,
+) -> (LitStr, HashMap<String, String>) {
     let mut full_doc_comment = String::new();
     for attr in &input_fn.attrs {
         if attr.path().is_ident("doc") {
@@ -65,12 +67,7 @@ fn parse_function_docs(input_fn: &ItemFn, fn_name: &syn::Ident) -> (LitStr, Hash
     let mut fn_description_lines = Vec::new();
     let mut arg_descriptions_map: HashMap<String, String> = HashMap::new();
 
-    let ignorable_headers = [
-        "# Examples",
-        "# Panics",
-        "# Errors",
-        "# Safety",
-    ];
+    let ignorable_headers = ["# Examples", "# Panics", "# Errors", "# Safety"];
 
     let mut current_section_is_ignorable = false;
     let mut in_parameters_section = false;
@@ -78,7 +75,10 @@ fn parse_function_docs(input_fn: &ItemFn, fn_name: &syn::Ident) -> (LitStr, Hash
     for line in full_doc_comment.lines() {
         let trimmed_line = line.trim();
 
-        if ignorable_headers.iter().any(|&header| trimmed_line.starts_with(header)) {
+        if ignorable_headers
+            .iter()
+            .any(|&header| trimmed_line.starts_with(header))
+        {
             current_section_is_ignorable = true;
             in_parameters_section = false;
             continue;
@@ -125,7 +125,14 @@ fn process_function_arguments(
     input_fn: &ItemFn,
     arg_descriptions_map: &HashMap<String, String>,
     macro_name: &str, // Added macro_name for better error messages
-) -> Result<(proc_macro2::TokenStream, proc_macro2::TokenStream, proc_macro2::TokenStream), TokenStream> {
+) -> Result<
+    (
+        proc_macro2::TokenStream,
+        proc_macro2::TokenStream,
+        proc_macro2::TokenStream,
+    ),
+    TokenStream,
+> {
     let mut args_map_creation = quote! {};
     let mut call_args = quote! {};
     let mut generated_arg_inserts = quote! {};
@@ -135,7 +142,11 @@ fn process_function_arguments(
             let arg_name = if let Pat::Ident(pat_ident) = &*pat_type.pat {
                 &pat_ident.ident
             } else {
-                return Err(syn::Error::new_spanned(pat_type, "Unsupported argument pattern").to_compile_error().into());
+                return Err(
+                    syn::Error::new_spanned(pat_type, "Unsupported argument pattern")
+                        .to_compile_error()
+                        .into(),
+                );
             };
             let original_arg_type = &pat_type.ty;
             let mut is_optional = false;
@@ -150,14 +161,21 @@ fn process_function_arguments(
                     if segment.ident == "Option" {
                         is_optional = true;
                         if let syn::PathArguments::AngleBracketed(angle_args) = &segment.arguments {
-                            if let Some(syn::GenericArgument::Type(inner_ty)) = angle_args.args.first() {
+                            if let Some(syn::GenericArgument::Type(inner_ty)) =
+                                angle_args.args.first()
+                            {
                                 type_for_conversion = inner_ty; // If Option<T>, WrappedData converts to T
                                 type_for_arg_type_enum = inner_ty; // Start checking T for Vec<U>
                             } else {
                                 return Err(syn::Error::new_spanned(original_arg_type, "Option must have a generic type argument, e.g., Option<String>").to_compile_error().into());
                             }
                         } else {
-                            return Err(syn::Error::new_spanned(original_arg_type, "Option must have angle bracketed arguments").to_compile_error().into());
+                            return Err(syn::Error::new_spanned(
+                                original_arg_type,
+                                "Option must have angle bracketed arguments",
+                            )
+                            .to_compile_error()
+                            .into());
                         }
                     }
                 }
@@ -167,21 +185,35 @@ fn process_function_arguments(
             if let Type::Path(type_path) = type_for_arg_type_enum {
                 if type_path.path.segments.len() == 1 && type_path.path.segments[0].ident == "Vec" {
                     is_vec = true;
-                    if let syn::PathArguments::AngleBracketed(angle_args) = &type_path.path.segments[0].arguments {
-                        if let Some(syn::GenericArgument::Type(vec_inner_ty)) = angle_args.args.first() {
+                    if let syn::PathArguments::AngleBracketed(angle_args) =
+                        &type_path.path.segments[0].arguments
+                    {
+                        if let Some(syn::GenericArgument::Type(vec_inner_ty)) =
+                            angle_args.args.first()
+                        {
                             type_for_arg_type_enum = vec_inner_ty; // Now type_for_arg_type_enum is U from Vec<U>
                         } else {
-                            return Err(syn::Error::new_spanned(original_arg_type, "Vec must have a generic type argument, e.g., Vec<String>").to_compile_error().into());
+                            return Err(syn::Error::new_spanned(
+                                original_arg_type,
+                                "Vec must have a generic type argument, e.g., Vec<String>",
+                            )
+                            .to_compile_error()
+                            .into());
                         }
                     } else {
-                        return Err(syn::Error::new_spanned(original_arg_type, "Vec must have angle bracketed arguments").to_compile_error().into());
+                        return Err(syn::Error::new_spanned(
+                            original_arg_type,
+                            "Vec must have angle bracketed arguments",
+                        )
+                        .to_compile_error()
+                        .into());
                     }
                 }
             }
 
             let arg_type_enum_variant;
 
-            if let Type::Path(type_path) = &*type_for_arg_type_enum {
+            if let Type::Path(type_path) = type_for_arg_type_enum {
                 let type_name = type_path.path.segments.last().unwrap().ident.to_string();
 
                 let base_arg_type_enum = match type_name.as_str() {
@@ -196,22 +228,26 @@ fn process_function_arguments(
                     "String" => quote! { toli::ArgumentType::Text },
                     "bool" => quote! { toli::ArgumentType::Boolean },
                     "f64" => quote! { toli::ArgumentType::Float },
-                    _ => return Err(syn::Error::new_spanned(type_for_arg_type_enum, &format!("Unsupported argument type '{}' for {} macro. Only integer types (i8..u64), String, bool, f64, Vec<T>, and Option<T> of these types are supported.", type_name, macro_name)).to_compile_error().into()),
+                    _ => return Err(syn::Error::new_spanned(type_for_arg_type_enum, format!("Unsupported argument type '{}' for {} macro. Only integer types (i8..u64), String, bool, f64, Vec<T>, and Option<T> of these types are supported.", type_name, macro_name)).to_compile_error().into()),
                 };
 
                 if is_vec {
-                    arg_type_enum_variant = quote! { toli::ArgumentType::Vec(Box::new(#base_arg_type_enum)) };
+                    arg_type_enum_variant =
+                        quote! { toli::ArgumentType::Vec(Box::new(#base_arg_type_enum)) };
                 } else {
                     arg_type_enum_variant = base_arg_type_enum;
                 }
             } else {
-                return Err(syn::Error::new_spanned(type_for_arg_type_enum, &format!("Unsupported argument type for {} macro. Only integer types (i8..u64), String, bool, f64, Vec<T>, and Option<T> of these types are supported.", macro_name)).to_compile_error().into());
+                return Err(syn::Error::new_spanned(type_for_arg_type_enum, format!("Unsupported argument type for {} macro. Only integer types (i8..u64), String, bool, f64, Vec<T>, and Option<T> of these types are supported.", macro_name)).to_compile_error().into());
             }
 
             // Determine if the target type for try_from is a primitive integer
             let is_primitive_integer = if let Type::Path(type_path) = type_for_conversion {
                 let type_name = type_path.path.segments.last().unwrap().ident.to_string();
-                matches!(type_name.as_str(), "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64")
+                matches!(
+                    type_name.as_str(),
+                    "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64"
+                )
             } else {
                 false
             };
@@ -271,7 +307,11 @@ fn process_function_arguments(
                 LitStr::new(&default_desc, proc_macro2::Span::call_site())
             };
 
-            let required_literal = if is_optional { quote! { false } } else { quote! { true } };
+            let required_literal = if is_optional {
+                quote! { false }
+            } else {
+                quote! { true }
+            };
 
             generated_arg_inserts = quote! {
                 #generated_arg_inserts
@@ -349,10 +389,11 @@ pub fn tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
     let (fn_description_literal, arg_descriptions_map) = parse_function_docs(&input_fn, fn_name);
 
-    let (args_map_creation, call_args, generated_arg_inserts) = match process_function_arguments(&input_fn, &arg_descriptions_map, "tool") {
-        Ok(val) => val,
-        Err(e) => return e,
-    };
+    let (args_map_creation, call_args, generated_arg_inserts) =
+        match process_function_arguments(&input_fn, &arg_descriptions_map, "tool") {
+            Ok(val) => val,
+            Err(e) => return e,
+        };
 
     let original_return_type = get_original_return_type(&input_fn);
 
@@ -442,10 +483,11 @@ pub fn async_tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
     let (fn_description_literal, arg_descriptions_map) = parse_function_docs(&input_fn, fn_name);
 
-    let (args_map_creation, call_args, generated_arg_inserts) = match process_function_arguments(&input_fn, &arg_descriptions_map, "async_tool") {
-        Ok(val) => val,
-        Err(e) => return e,
-    };
+    let (args_map_creation, call_args, generated_arg_inserts) =
+        match process_function_arguments(&input_fn, &arg_descriptions_map, "async_tool") {
+            Ok(val) => val,
+            Err(e) => return e,
+        };
 
     let original_return_type = get_original_return_type(&input_fn);
 
@@ -497,12 +539,18 @@ mod tests {
 
     #[test]
     fn test_format_name_for_description_multiple_underscores() {
-        assert_eq!(format_name_for_description("some_long_name_with_numbers_123"), "Some long name with numbers 123");
+        assert_eq!(
+            format_name_for_description("some_long_name_with_numbers_123"),
+            "Some long name with numbers 123"
+        );
     }
 
     #[test]
     fn test_format_name_for_description_leading_trailing_underscores() {
-        assert_eq!(format_name_for_description("_test_function_"), "_test function ");
+        assert_eq!(
+            format_name_for_description("_test_function_"),
+            "_test function "
+        );
     }
 
     #[test]
@@ -512,6 +560,9 @@ mod tests {
 
     #[test]
     fn test_format_name_for_description_already_formatted() {
-        assert_eq!(format_name_for_description("Already formatted"), "Already formatted");
+        assert_eq!(
+            format_name_for_description("Already formatted"),
+            "Already formatted"
+        );
     }
 }

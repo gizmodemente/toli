@@ -5,22 +5,22 @@
 //! It facilitates the creation of tools with typed arguments and descriptions,
 //! allowing AI models to interact with external functions in a structured manner.
 
-pub mod tool_set;
 pub mod open_ai;
+pub mod tool_set;
 
 use serde_json::Value;
 use std::collections::HashMap;
 use std::convert::{From, TryFrom};
 
+/// Re-exports `ToolSet` for managing collections of AI tools and `IADescriptor` for tool descriptions.
+pub use crate::tool_set::{IADescriptor, ToolSet};
 /// Re-exports the `async_trait` macro for defining async traits.
 #[doc(hidden)]
 pub use async_trait::async_trait;
-/// Re-exports the `tool` macro for defining synchronous AI tools.
-pub use macro_toli::tool;
 /// Re-exports the `async_tool` macro for defining asynchronous AI tools.
 pub use macro_toli::async_tool;
-/// Re-exports `ToolSet` for managing collections of AI tools and `IADescriptor` for tool descriptions.
-pub use crate::tool_set::{ToolSet, IADescriptor};
+/// Re-exports the `tool` macro for defining synchronous AI tools.
+pub use macro_toli::tool;
 
 /// Trait that defines the interface for an AI tool.
 ///
@@ -159,28 +159,35 @@ pub trait IAAsyncTool {
 /// # Panics
 /// Panics if the JSON string is invalid, if the JSON structure is not an object,
 /// if required arguments are missing or null, or if argument type conversions fail.
-fn parse_json_args_internal(tool_description: IAToolDefinition, json_string_args: String) -> HashMap<String, WrappedData> {
+fn parse_json_args_internal(
+    tool_description: IAToolDefinition,
+    json_string_args: String,
+) -> HashMap<String, WrappedData> {
     let mut parsed_args = HashMap::new();
 
     let json_value: Value = serde_json::from_str(&json_string_args)
         .expect("Failed to parse JSON string for tool arguments.");
 
-    let json_obj = json_value.as_object()
+    let json_obj = json_value
+        .as_object()
         .expect("JSON input for tool arguments must be an object.");
 
     for (arg_name, arg_def) in tool_description.arguments {
         let json_arg_value = json_obj.get(&arg_name);
 
         let wrapped_data = if arg_def.required {
-            let value = json_arg_value
-                .expect(&format!("Missing required argument '{}' in JSON input.", arg_name));
+            let value = json_arg_value.unwrap_or_else(|| {
+                panic!("Missing required argument '{}' in JSON input.", arg_name)
+            });
             if value.is_null() {
                 panic!("Required argument '{}' cannot be null.", arg_name);
             }
             parse_single_arg(&arg_name, &arg_def.arg_type, value)
         } else {
             match json_arg_value {
-                Some(value) if !value.is_null() => parse_single_arg(&arg_name, &arg_def.arg_type, value),
+                Some(value) if !value.is_null() => {
+                    parse_single_arg(&arg_name, &arg_def.arg_type, value)
+                }
                 _ => WrappedData::None, // Argument is optional and missing or null
             }
         };
@@ -213,111 +220,155 @@ fn parse_single_arg(arg_name: &str, arg_type: &ArgumentType, json_value: &Value)
     match arg_type {
         ArgumentType::I8 => {
             if let Some(num) = json_value.as_i64() {
-                WrappedData::Number(num.try_into().expect(&format!("Number out of range for i8: {}", num)))
+                WrappedData::Number(num.into())
             } else if let Some(s) = json_value.as_str() {
-                let num: i8 = s.parse().expect(&format!("Argument '{}' expected i8 number or string convertible to i8, got string '{}'", arg_name, s));
+                let num: i8 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected i8 number or string convertible to i8, got string '{}'",
+                    arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected i8 number or string convertible to i8, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected i8 number or string convertible to i8, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::U8 => {
             if let Some(num) = json_value.as_u64() {
-                WrappedData::Number(num.try_into().expect(&format!("Number out of range for u8: {}", num)))
+                WrappedData::Number(num.into())
             } else if let Some(s) = json_value.as_str() {
-                let num: u8 = s.parse().expect(&format!("Argument '{}' expected u8 number or string convertible to u8, got string '{}'", arg_name, s));
+                let num: u8 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected u8 number or string convertible to u8, got string '{}'",
+                    arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected u8 number or string convertible to u8, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected u8 number or string convertible to u8, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::I16 => {
             if let Some(num) = json_value.as_i64() {
-                WrappedData::Number(num.try_into().expect(&format!("Number out of range for i16: {}", num)))
+                WrappedData::Number(num.into())
             } else if let Some(s) = json_value.as_str() {
-                let num: i16 = s.parse().expect(&format!("Argument '{}' expected i16 number or string convertible to i16, got string '{}'", arg_name, s));
+                let num: i16 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected i16 number or string convertible to i16, got string '{}'", arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected i16 number or string convertible to i16, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected i16 number or string convertible to i16, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::U16 => {
             if let Some(num) = json_value.as_u64() {
-                WrappedData::Number(num.try_into().expect(&format!("Number out of range for u16: {}", num)))
+                WrappedData::Number(num.into())
             } else if let Some(s) = json_value.as_str() {
-                let num: u16 = s.parse().expect(&format!("Argument '{}' expected u16 number or string convertible to u16, got string '{}'", arg_name, s));
+                let num: u16 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected u16 number or string convertible to u16, got string '{}'", arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected u16 number or string convertible to u16, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected u16 number or string convertible to u16, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::I32 => {
             if let Some(num) = json_value.as_i64() {
-                WrappedData::Number(num.try_into().expect(&format!("Number out of range for i32: {}", num)))
+                WrappedData::Number(num.into())
             } else if let Some(s) = json_value.as_str() {
-                let num: i32 = s.parse().expect(&format!("Argument '{}' expected i32 number or string convertible to i32, got string '{}'", arg_name, s));
+                let num: i32 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected i32 number or string convertible to i32, got string '{}'", arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected i32 number or string convertible to i32, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected i32 number or string convertible to i32, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::U32 => {
             if let Some(num) = json_value.as_u64() {
-                WrappedData::Number(num.try_into().expect(&format!("Number out of range for u32: {}", num)))
+                WrappedData::Number(num.into())
             } else if let Some(s) = json_value.as_str() {
-                let num: u32 = s.parse().expect(&format!("Argument '{}' expected u32 number or string convertible to u32, got string '{}'", arg_name, s));
+                let num: u32 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected u32 number or string convertible to u32, got string '{}'", arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected u32 number or string convertible to u32, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected u32 number or string convertible to u32, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::I64 => {
             if let Some(num) = json_value.as_i64() {
                 WrappedData::Number(num.into()) // i64 is infallible from i64
             } else if let Some(s) = json_value.as_str() {
-                let num: i64 = s.parse().expect(&format!("Argument '{}' expected i64 number or string convertible to i64, got string '{}'", arg_name, s));
+                let num: i64 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected i64 number or string convertible to i64, got string '{}'", arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected i64 number or string convertible to i64, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected i64 number or string convertible to i64, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::U64 => {
             if let Some(num) = json_value.as_u64() {
                 WrappedData::Number(num.into()) // u64 is infallible from u64
             } else if let Some(s) = json_value.as_str() {
-                let num: u64 = s.parse().expect(&format!("Argument '{}' expected u64 number or string convertible to u64, got string '{}'", arg_name, s));
+                let num: u64 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected u64 number or string convertible to u64, got string '{}'", arg_name, s));
                 WrappedData::Number(num.into())
             } else {
-                panic!("Argument '{}' expected u64 number or string convertible to u64, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected u64 number or string convertible to u64, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::Text => {
-            let s = json_value.as_str().expect(&format!("Argument '{}' expected a string, got {:?}", arg_name, json_value));
+            let s = json_value.as_str().unwrap_or_else(|| {
+                panic!(
+                    "Argument '{}' expected a string, got {:?}",
+                    arg_name, json_value
+                )
+            });
             WrappedData::Text(s.to_string())
-        },
+        }
         ArgumentType::Boolean => {
             if let Some(b) = json_value.as_bool() {
                 WrappedData::Boolean(b)
             } else if let Some(s) = json_value.as_str() {
-                let b: bool = s.parse().expect(&format!("Argument '{}' expected boolean or string convertible to boolean, got string '{}'", arg_name, s));
+                let b: bool = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected boolean or string convertible to boolean, got string '{}'", arg_name, s));
                 WrappedData::Boolean(b)
             } else {
-                panic!("Argument '{}' expected boolean or string convertible to boolean, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected boolean or string convertible to boolean, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::Float => {
             if let Some(f) = json_value.as_f64() {
                 WrappedData::Float(f)
             } else if let Some(s) = json_value.as_str() {
-                let f: f64 = s.parse().expect(&format!("Argument '{}' expected float or string convertible to float, got string '{}'", arg_name, s));
+                let f: f64 = s.parse().unwrap_or_else(|_| panic!("Argument '{}' expected float or string convertible to float, got string '{}'",
+                    arg_name, s));
                 WrappedData::Float(f)
             } else {
-                panic!("Argument '{}' expected float or string convertible to float, got {:?}", arg_name, json_value);
+                panic!(
+                    "Argument '{}' expected float or string convertible to float, got {:?}",
+                    arg_name, json_value
+                );
             }
-        },
+        }
         ArgumentType::Vec(inner_type) => {
-            let arr = json_value.as_array().expect(&format!("Argument '{}' expected an array, got {:?}", arg_name, json_value));
-            let parsed_vec: Vec<WrappedData> = arr.iter()
+            let arr = json_value.as_array().unwrap_or_else(|| {
+                panic!(
+                    "Argument '{}' expected an array, got {:?}",
+                    arg_name, json_value
+                )
+            });
+            let parsed_vec: Vec<WrappedData> = arr
+                .iter()
                 .map(|item| parse_single_arg(arg_name, inner_type, item))
                 .collect();
             WrappedData::Vec(parsed_vec)
@@ -366,10 +417,14 @@ pub struct IAArgument {
 /// The `Vec` variant allows for specifying homogeneous lists of other `ArgumentType`s.
 #[derive(Debug, PartialEq)]
 pub enum ArgumentType {
-    I8, U8,
-    I16, U16,
-    I32, U32,
-    I64, U64,
+    I8,
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    I64,
+    U64,
     Text,
     Boolean,
     Float,
@@ -397,21 +452,57 @@ pub enum WrappedData {
 /// both signed and unsigned.
 #[derive(Debug, Clone)]
 pub enum WrappedInt {
-    I8(i8), U8(u8),
-    I16(i16), U16(u16),
-    I32(i32), U32(u32),
-    I64(i64), U64(u64),
+    I8(i8),
+    U8(u8),
+    I16(i16),
+    U16(u16),
+    I32(i32),
+    U32(u32),
+    I64(i64),
+    U64(u64),
 }
 
 // --- From<PrimitiveType> for WrappedInt Implementations ---
-impl From<i8> for WrappedInt { fn from(val: i8) -> Self { WrappedInt::I8(val) } }
-impl From<u8> for WrappedInt { fn from(val: u8) -> Self { WrappedInt::U8(val) } }
-impl From<i16> for WrappedInt { fn from(val: i16) -> Self { WrappedInt::I16(val) } }
-impl From<u16> for WrappedInt { fn from(val: u16) -> Self { WrappedInt::U16(val) } }
-impl From<i32> for WrappedInt { fn from(val: i32) -> Self { WrappedInt::I32(val) } }
-impl From<u32> for WrappedInt { fn from(val: u32) -> Self { WrappedInt::U32(val) } }
-impl From<i64> for WrappedInt { fn from(val: i64) -> Self { WrappedInt::I64(val) } }
-impl From<u64> for WrappedInt { fn from(val: u64) -> Self { WrappedInt::U64(val) } }
+impl From<i8> for WrappedInt {
+    fn from(val: i8) -> Self {
+        WrappedInt::I8(val)
+    }
+}
+impl From<u8> for WrappedInt {
+    fn from(val: u8) -> Self {
+        WrappedInt::U8(val)
+    }
+}
+impl From<i16> for WrappedInt {
+    fn from(val: i16) -> Self {
+        WrappedInt::I16(val)
+    }
+}
+impl From<u16> for WrappedInt {
+    fn from(val: u16) -> Self {
+        WrappedInt::U16(val)
+    }
+}
+impl From<i32> for WrappedInt {
+    fn from(val: i32) -> Self {
+        WrappedInt::I32(val)
+    }
+}
+impl From<u32> for WrappedInt {
+    fn from(val: u32) -> Self {
+        WrappedInt::U32(val)
+    }
+}
+impl From<i64> for WrappedInt {
+    fn from(val: i64) -> Self {
+        WrappedInt::I64(val)
+    }
+}
+impl From<u64> for WrappedInt {
+    fn from(val: u64) -> Self {
+        WrappedInt::U64(val)
+    }
+}
 
 // --- TryFrom<WrappedInt> for PrimitiveType Implementations ---
 impl TryFrom<WrappedInt> for i8 {
@@ -419,13 +510,27 @@ impl TryFrom<WrappedInt> for i8 {
     fn try_from(wrapped: WrappedInt) -> Result<Self, Self::Error> {
         match wrapped {
             WrappedInt::I8(v) => Ok(v),
-            WrappedInt::U8(v) => v.try_into().map_err(|_| "WrappedInt::U8 out of range for i8"),
-            WrappedInt::I16(v) => v.try_into().map_err(|_| "WrappedInt::I16 out of range for i8"),
-            WrappedInt::U16(v) => v.try_into().map_err(|_| "WrappedInt::U16 out of range for i8"),
-            WrappedInt::I32(v) => v.try_into().map_err(|_| "WrappedInt::I32 out of range for i8"),
-            WrappedInt::U32(v) => v.try_into().map_err(|_| "WrappedInt::U32 out of range for i8"),
-            WrappedInt::I64(v) => v.try_into().map_err(|_| "WrappedInt::I64 out of range for i8"),
-            WrappedInt::U64(v) => v.try_into().map_err(|_| "WrappedInt::U64 out of range for i8"),
+            WrappedInt::U8(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U8 out of range for i8"),
+            WrappedInt::I16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I16 out of range for i8"),
+            WrappedInt::U16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U16 out of range for i8"),
+            WrappedInt::I32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I32 out of range for i8"),
+            WrappedInt::U32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U32 out of range for i8"),
+            WrappedInt::I64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I64 out of range for i8"),
+            WrappedInt::U64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U64 out of range for i8"),
         }
     }
 }
@@ -435,13 +540,27 @@ impl TryFrom<WrappedInt> for u8 {
     fn try_from(wrapped: WrappedInt) -> Result<Self, Self::Error> {
         match wrapped {
             WrappedInt::U8(v) => Ok(v),
-            WrappedInt::I8(v) => v.try_into().map_err(|_| "WrappedInt::I8 out of range for u8"),
-            WrappedInt::I16(v) => v.try_into().map_err(|_| "WrappedInt::I16 out of range for u8"),
-            WrappedInt::U16(v) => v.try_into().map_err(|_| "WrappedInt::U16 out of range for u8"),
-            WrappedInt::I32(v) => v.try_into().map_err(|_| "WrappedInt::I32 out of range for u8"),
-            WrappedInt::U32(v) => v.try_into().map_err(|_| "WrappedInt::U32 out of range for u8"),
-            WrappedInt::I64(v) => v.try_into().map_err(|_| "WrappedInt::I64 out of range for u8"),
-            WrappedInt::U64(v) => v.try_into().map_err(|_| "WrappedInt::U64 out of range for u8"),
+            WrappedInt::I8(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I8 out of range for u8"),
+            WrappedInt::I16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I16 out of range for u8"),
+            WrappedInt::U16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U16 out of range for u8"),
+            WrappedInt::I32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I32 out of range for u8"),
+            WrappedInt::U32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U32 out of range for u8"),
+            WrappedInt::I64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I64 out of range for u8"),
+            WrappedInt::U64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U64 out of range for u8"),
         }
     }
 }
@@ -453,11 +572,21 @@ impl TryFrom<WrappedInt> for i16 {
             WrappedInt::I16(v) => Ok(v),
             WrappedInt::I8(v) => Ok(v.into()),
             WrappedInt::U8(v) => Ok(v.into()),
-            WrappedInt::U16(v) => v.try_into().map_err(|_| "WrappedInt::U16 out of range for i16"),
-            WrappedInt::I32(v) => v.try_into().map_err(|_| "WrappedInt::I32 out of range for i16"),
-            WrappedInt::U32(v) => v.try_into().map_err(|_| "WrappedInt::U32 out of range for i16"),
-            WrappedInt::I64(v) => v.try_into().map_err(|_| "WrappedInt::I64 out of range for i16"),
-            WrappedInt::U64(v) => v.try_into().map_err(|_| "WrappedInt::U64 out of range for i16"),
+            WrappedInt::U16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U16 out of range for i16"),
+            WrappedInt::I32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I32 out of range for i16"),
+            WrappedInt::U32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U32 out of range for i16"),
+            WrappedInt::I64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I64 out of range for i16"),
+            WrappedInt::U64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U64 out of range for i16"),
         }
     }
 }
@@ -468,12 +597,24 @@ impl TryFrom<WrappedInt> for u16 {
         match wrapped {
             WrappedInt::U16(v) => Ok(v),
             WrappedInt::U8(v) => Ok(v.into()),
-            WrappedInt::I8(v) => v.try_into().map_err(|_| "WrappedInt::I8 out of range for u16"),
-            WrappedInt::I16(v) => v.try_into().map_err(|_| "WrappedInt::I16 out of range for u16"),
-            WrappedInt::I32(v) => v.try_into().map_err(|_| "WrappedInt::I32 out of range for u16"),
-            WrappedInt::U32(v) => v.try_into().map_err(|_| "WrappedInt::U32 out of range for u16"),
-            WrappedInt::I64(v) => v.try_into().map_err(|_| "WrappedInt::I64 out of range for u16"),
-            WrappedInt::U64(v) => v.try_into().map_err(|_| "WrappedInt::U64 out of range for u16"),
+            WrappedInt::I8(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I8 out of range for u16"),
+            WrappedInt::I16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I16 out of range for u16"),
+            WrappedInt::I32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I32 out of range for u16"),
+            WrappedInt::U32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U32 out of range for u16"),
+            WrappedInt::I64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I64 out of range for u16"),
+            WrappedInt::U64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U64 out of range for u16"),
         }
     }
 }
@@ -487,9 +628,15 @@ impl TryFrom<WrappedInt> for i32 {
             WrappedInt::U8(v) => Ok(v.into()),
             WrappedInt::I16(v) => Ok(v.into()),
             WrappedInt::U16(v) => Ok(v.into()),
-            WrappedInt::U32(v) => v.try_into().map_err(|_| "WrappedInt::U32 out of range for i32"),
-            WrappedInt::I64(v) => v.try_into().map_err(|_| "WrappedInt::I64 out of range for i32"),
-            WrappedInt::U64(v) => v.try_into().map_err(|_| "WrappedInt::U64 out of range for i32"),
+            WrappedInt::U32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U32 out of range for i32"),
+            WrappedInt::I64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I64 out of range for i32"),
+            WrappedInt::U64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U64 out of range for i32"),
         }
     }
 }
@@ -501,11 +648,21 @@ impl TryFrom<WrappedInt> for u32 {
             WrappedInt::U32(v) => Ok(v),
             WrappedInt::U8(v) => Ok(v.into()),
             WrappedInt::U16(v) => Ok(v.into()),
-            WrappedInt::I8(v) => v.try_into().map_err(|_| "WrappedInt::I8 out of range for u32"),
-            WrappedInt::I16(v) => v.try_into().map_err(|_| "WrappedInt::I16 out of range for u32"),
-            WrappedInt::I32(v) => v.try_into().map_err(|_| "WrappedInt::I32 out of range for u32"),
-            WrappedInt::I64(v) => v.try_into().map_err(|_| "WrappedInt::I64 out of range for u32"),
-            WrappedInt::U64(v) => v.try_into().map_err(|_| "WrappedInt::U64 out of range for u32"),
+            WrappedInt::I8(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I8 out of range for u32"),
+            WrappedInt::I16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I16 out of range for u32"),
+            WrappedInt::I32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I32 out of range for u32"),
+            WrappedInt::I64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I64 out of range for u32"),
+            WrappedInt::U64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U64 out of range for u32"),
         }
     }
 }
@@ -521,7 +678,9 @@ impl TryFrom<WrappedInt> for i64 {
             WrappedInt::U16(v) => Ok(v.into()),
             WrappedInt::I32(v) => Ok(v.into()),
             WrappedInt::U32(v) => Ok(v.into()),
-            WrappedInt::U64(v) => v.try_into().map_err(|_| "WrappedInt::U64 out of range for i64"),
+            WrappedInt::U64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::U64 out of range for i64"),
         }
     }
 }
@@ -534,10 +693,18 @@ impl TryFrom<WrappedInt> for u64 {
             WrappedInt::U8(v) => Ok(v.into()),
             WrappedInt::U16(v) => Ok(v.into()),
             WrappedInt::U32(v) => Ok(v.into()),
-            WrappedInt::I8(v) => v.try_into().map_err(|_| "WrappedInt::I8 out of range for u64"),
-            WrappedInt::I16(v) => v.try_into().map_err(|_| "WrappedInt::I16 out of range for u64"),
-            WrappedInt::I32(v) => v.try_into().map_err(|_| "WrappedInt::I32 out of range for u64"),
-            WrappedInt::I64(v) => v.try_into().map_err(|_| "WrappedInt::I64 out of range for u64"),
+            WrappedInt::I8(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I8 out of range for u64"),
+            WrappedInt::I16(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I16 out of range for u64"),
+            WrappedInt::I32(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I32 out of range for u64"),
+            WrappedInt::I64(v) => v
+                .try_into()
+                .map_err(|_| "WrappedInt::I64 out of range for u64"),
         }
     }
 }
@@ -578,15 +745,16 @@ impl TryFrom<WrappedData> for Vec<i8> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         i8::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<i8>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<i8>"),
         }
     }
@@ -596,15 +764,16 @@ impl TryFrom<WrappedData> for Vec<u8> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         u8::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<u8>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<u8>"),
         }
     }
@@ -614,15 +783,16 @@ impl TryFrom<WrappedData> for Vec<i16> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         i16::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<i16>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<i16>"),
         }
     }
@@ -632,15 +802,16 @@ impl TryFrom<WrappedData> for Vec<u16> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         u16::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<u16>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<u16>"),
         }
     }
@@ -650,15 +821,16 @@ impl TryFrom<WrappedData> for Vec<i32> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         i32::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<i32>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<i32>"),
         }
     }
@@ -668,15 +840,16 @@ impl TryFrom<WrappedData> for Vec<u32> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         u32::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<u32>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<u32>"),
         }
     }
@@ -686,15 +859,16 @@ impl TryFrom<WrappedData> for Vec<i64> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         i64::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<i64>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<i64>"),
         }
     }
@@ -704,15 +878,16 @@ impl TryFrom<WrappedData> for Vec<u64> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Number(wi) = wd {
                         u64::try_from(wi)
                     } else {
                         Err("Element in WrappedData::Vec is not a Number for Vec<u64>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<u64>"),
         }
     }
@@ -722,15 +897,16 @@ impl TryFrom<WrappedData> for Vec<String> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Text(s) = wd {
                         Ok(s)
                     } else {
                         Err("Element in WrappedData::Vec is not a Text for Vec<String>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<String>"),
         }
     }
@@ -740,15 +916,16 @@ impl TryFrom<WrappedData> for Vec<bool> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Boolean(b) = wd {
                         Ok(b)
                     } else {
                         Err("Element in WrappedData::Vec is not a Boolean for Vec<bool>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<bool>"),
         }
     }
@@ -758,15 +935,16 @@ impl TryFrom<WrappedData> for Vec<f64> {
     type Error = &'static str;
     fn try_from(wrapped: WrappedData) -> Result<Self, Self::Error> {
         match wrapped {
-            WrappedData::Vec(vec_wrapped_data) => {
-                vec_wrapped_data.into_iter().map(|wd| {
+            WrappedData::Vec(vec_wrapped_data) => vec_wrapped_data
+                .into_iter()
+                .map(|wd| {
                     if let WrappedData::Float(f) = wd {
                         Ok(f)
                     } else {
                         Err("Element in WrappedData::Vec is not a Float for Vec<f64>")
                     }
-                }).collect()
-            },
+                })
+                .collect(),
             _ => Err("WrappedData is not a Vec for Vec<f64>"),
         }
     }

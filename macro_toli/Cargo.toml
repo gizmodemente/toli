@@ -2,6 +2,7 @@
 name = "macro_toli"
 version = "0.4.1"
 edition = "2024"
+rust-version = "1.85"
 description = "Procedural macro for generating callable tools."
 license = "MIT OR Apache-2.0"
 

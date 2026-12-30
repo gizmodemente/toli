@@ -1,10 +1,10 @@
+use crate::{IAAsyncTool, IATool, IAToolDefinition};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use crate::{IAAsyncTool, IATool, IAToolDefinition};
 
 /// A type alias for a boxed closure that handles a synchronous tool call.
 ///
@@ -18,8 +18,12 @@ pub type ToolHandler = Box<dyn Fn(Value) -> Result<String, String> + Send + Sync
 /// The closure takes a `serde_json::Value` (representing the arguments)
 /// and returns a `Pin<Box<dyn Future<Output = Result<String, String>> + Send>>`
 /// which resolves to the serialized result of the tool, or an error message.
-pub type AsyncToolHandler =
-Box<dyn Fn(Value) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync + 'static>;
+pub type AsyncToolHandler = Box<
+    dyn Fn(Value) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync
+        + 'static,
+>;
 
 /// Serializes a tool's result into a JSON string.
 ///
@@ -45,7 +49,7 @@ pub fn serialize_tool_result<T: Serialize>(result: T) -> Result<String, String> 
 ///
 /// # Type Parameters
 /// * `T` - The type of the tool. It must implement `IATool` and have a `'static` lifetime.
-///         Its original return type (`T::OriginalReturnType`) must also implement `serde::Serialize`.
+///   Its original return type (`T::OriginalReturnType`) must also implement `serde::Serialize`.
 ///
 /// # Arguments
 /// * `tool_instance` - An instance of the tool `T`. This instance will be moved into the handler closure.
@@ -74,7 +78,7 @@ where
 ///
 /// # Type Parameters
 /// * `T` - The type of the async tool. It must implement `IAAsyncTool` and have a `'static` lifetime.
-///         Its original return type (`T::OriginalReturnType`) must also implement `serde::Serialize`.
+///   Its original return type (`T::OriginalReturnType`) must also implement `serde::Serialize`.
 ///
 /// # Arguments
 /// * `tool_instance` - An instance of the async tool `T`. This instance will be moved into the handler closure.
@@ -97,7 +101,8 @@ where
             serialize_tool_result(result)
         };
         // Explicitly box the `impl Future` as a `dyn Future` trait object, then pin it.
-        let boxed_dyn_future: Box<dyn Future<Output = Result<String, String>> + Send> = Box::new(future);
+        let boxed_dyn_future: Box<dyn Future<Output = Result<String, String>> + Send> =
+            Box::new(future);
         Pin::from(boxed_dyn_future)
     });
 
@@ -118,7 +123,13 @@ pub struct ToolSet<D: IADescriptor> {
     async_handlers: HashMap<String, AsyncToolHandler>,
 }
 
-impl <D: IADescriptor> ToolSet<D> {
+impl<D: IADescriptor> Default for ToolSet<D> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<D: IADescriptor> ToolSet<D> {
     /// Creates a new, empty `ToolSet`.
     pub fn new() -> Self {
         ToolSet {
@@ -140,7 +151,8 @@ impl <D: IADescriptor> ToolSet<D> {
         let definition = tool_instance.get_description();
         let (name, handler) = create_tool_handler(tool_instance);
         self.sync_handlers.insert(name.clone(), handler);
-        self.tool_descriptors.insert(name, D::from_ai_tool_definition(definition));
+        self.tool_descriptors
+            .insert(name, D::from_ai_tool_definition(definition));
     }
 
     /// Adds a new asynchronous tool to the `ToolSet`.
@@ -155,7 +167,8 @@ impl <D: IADescriptor> ToolSet<D> {
         let definition = tool_instance.get_description();
         let (name, handler) = create_async_tool_handler(tool_instance);
         self.async_handlers.insert(name.clone(), handler);
-        self.tool_descriptors.insert(name, D::from_ai_tool_definition(definition));
+        self.tool_descriptors
+            .insert(name, D::from_ai_tool_definition(definition));
     }
 
     /// Dispatches a tool call by its name and arguments.

@@ -1,14 +1,10 @@
-use std::collections::HashMap;
-use serde::{Deserialize, Serialize};
 use crate::{ArgumentType, IAArgument, IADescriptor, IAToolDefinition};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// Helper function to convert an empty string to None
 fn get_optional_description(desc: String) -> Option<String> {
-    if desc.is_empty() {
-        None
-    } else {
-        Some(desc)
-    }
+    if desc.is_empty() { None } else { Some(desc) }
 }
 
 /// Represents a function tool in the OpenAI format, which has become a de facto standard
@@ -79,7 +75,11 @@ impl OpenAIParameterDescriptor {
         OpenAIParameterDescriptor {
             parameter_type: "object".to_string(),
             properties: properties_map,
-            required: if required_args.is_empty() { None } else { Some(required_args) },
+            required: if required_args.is_empty() {
+                None
+            } else {
+                Some(required_args)
+            },
         }
     }
 }
@@ -97,10 +97,14 @@ struct OpenAIPropertyDescriptor {
 impl OpenAIPropertyDescriptor {
     fn new(argument: IAArgument) -> Self {
         match argument.arg_type {
-            ArgumentType::I8 | ArgumentType::U8 |
-            ArgumentType::I16 | ArgumentType::U16 |
-            ArgumentType::I32 | ArgumentType::U32 |
-            ArgumentType::I64 | ArgumentType::U64 => OpenAIPropertyDescriptor {
+            ArgumentType::I8
+            | ArgumentType::U8
+            | ArgumentType::I16
+            | ArgumentType::U16
+            | ArgumentType::I32
+            | ArgumentType::U32
+            | ArgumentType::I64
+            | ArgumentType::U64 => OpenAIPropertyDescriptor {
                 property_type: "integer".to_string(),
                 description: get_optional_description(argument.description),
                 items: None,
@@ -122,7 +126,7 @@ impl OpenAIPropertyDescriptor {
             },
             ArgumentType::Vec(inner_type) => {
                 let inner_arg = IAArgument {
-                    name: "".to_string(), // Name is not relevant for inner type
+                    name: "".to_string(),        // Name is not relevant for inner type
                     description: "".to_string(), // Description is not relevant for inner type
                     arg_type: *inner_type,
                     required: false, // Required is not relevant for inner type
