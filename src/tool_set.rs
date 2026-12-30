@@ -1,7 +1,7 @@
 use crate::{IAAsyncTool, IATool, IAToolDefinition, ToolError};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -115,7 +115,7 @@ pub trait IADescriptor: Serialize + Send + Sync + 'static + Clone {
 /// It stores `ToolHandler` and `AsyncToolHandler` closures in separate `HashMap`s,
 /// allowing dynamic dispatch of tool calls based on their names and execution type.
 pub struct ToolSet<D: IADescriptor> {
-    tool_descriptors: HashMap<String, D>,
+    tool_descriptors: BTreeMap<String, D>,
     sync_handlers: HashMap<String, ToolHandler>,
     async_handlers: HashMap<String, AsyncToolHandler>,
 }
@@ -130,7 +130,7 @@ impl<D: IADescriptor> ToolSet<D> {
     /// Creates a new, empty `ToolSet`.
     pub fn new() -> Self {
         ToolSet {
-            tool_descriptors: HashMap::new(),
+            tool_descriptors: BTreeMap::new(),
             sync_handlers: HashMap::new(),
             async_handlers: HashMap::new(),
         }
@@ -207,7 +207,7 @@ impl<D: IADescriptor> ToolSet<D> {
         }
     }
 
-    /// Retrieves all stored tool descriptors.
+    /// Retrieves all stored tool descriptors, sorted by tool name.
     pub fn get_tools(&self) -> Vec<D> {
         self.tool_descriptors.values().cloned().collect()
     }

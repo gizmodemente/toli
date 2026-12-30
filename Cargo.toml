@@ -3,13 +3,13 @@ members = ["macro_toli"]
 
 [package]
 name = "toli"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 description = "A Rust library for generating callable tools from functions to be used in Large Language Models (LLMs) or other systems, with JSON argument parsing and doc comment integration."
 repository = "https://github.com/gizmodemente/toli"
-documentation = "https://docs.rs/toli/0.5.0/toli/"
+documentation = "https://docs.rs/toli/0.5.1/toli/"
 keywords = ["macro", "tool", "ai", "json"]
 categories = ["development-tools", "api-bindings"]
 

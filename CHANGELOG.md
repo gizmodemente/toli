@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-30
+
+### Added
+
+- `toli::claude::ClaudeToolDescriptor`, which describes tools in the format of the Anthropic Messages API.
+
+### Changed
+
+- `ToolSet::get_tools` returns the tools sorted by name.
+- The properties and the required arguments of the OpenAI parameter schema are serialized sorted by name.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

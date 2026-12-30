@@ -6,7 +6,9 @@
 //! allowing AI models to interact with external functions in a structured manner.
 
 mod argument;
+pub mod claude;
 mod error;
+mod json_schema;
 pub mod open_ai;
 pub mod tool_set;
 
