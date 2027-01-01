@@ -251,7 +251,7 @@ async fn main() {
 
 With `McpToolDescriptor`, the descriptors returned by `get_tools` go in the `tools` array of a `tools/list` result as they are. Run each `tools/call` request with `dispatch`, and report a `ToolError` as a result with `isError`, so that the model can react to it.
 
-`toli` does not implement the protocol or its transports: use it together with an MCP server library. Tool names should have 1 to 128 ASCII letters, digits, `_`, `-` and `.`, which `toli` does not check.
+`toli` does not implement the protocol or its transports. [`toli_mcp`](https://github.com/gizmodemente/toli_mcp) does: it serves a `ToolSet` to AI agents over stdio or HTTP. You can also use the descriptors with another MCP server library. Tool names should have 1 to 128 ASCII letters, digits, `_`, `-` and `.`, which `toli` does not check.
 
 ```rust
 use serde_json::json;
