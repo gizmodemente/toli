@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - Unreleased
+
+### Added
+
+- `ToolError::ToolFailed`, the error of a tool whose function returned an error.
+- Functions annotated with `#[tool]` or `#[async_tool]` can return `Result<T, E>`: the tool returns `T`, and `E`
+  becomes a `ToolError`.
+
+### Changed
+
+- **Breaking:** for tools that return a `Result`, the JSON of the result is the plain value instead of `{"Ok":...}`,
+  and an error is no longer a successful result `{"Err":...}`.
+- **Breaking:** for those tools, `call` no longer returns nested results.
+- **Breaking:** the error type of those tools must convert into `Box<dyn Error + Send + Sync>`.
+- **Breaking:** any return type written as `Result<T, ...>` must be the standard `Result`, or an alias of it whose first
+  parameter is the type of the `Ok` value.
+
 ## [0.5.1] - 2027-01-01
 
 ### Added

@@ -191,8 +191,8 @@ impl<D: IADescriptor> ToolSet<D> {
     ///
     /// # Errors
     /// Returns [`ToolError::UnknownTool`] if no tool is registered under `function_name`,
-    /// and the [`ToolError`] of the call if the arguments are rejected or the result cannot
-    /// be serialized.
+    /// and the [`ToolError`] of the call if the arguments are rejected, the function of the tool
+    /// returns an error or the result cannot be serialized.
     pub async fn dispatch(&self, function_name: String, args: Value) -> Result<String, ToolError> {
         if let Some(handler) = self.sync_handlers.get(&function_name) {
             // Found a synchronous handler

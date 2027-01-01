@@ -38,7 +38,8 @@ pub use macro_toli::tool;
 /// Any type implementing this trait can be considered a tool
 /// that an AI model can invoke.
 pub trait IATool {
-    /// The actual return type of the function wrapped by this tool.
+    /// The type of the value that the tool returns: `T` if the wrapped function returns
+    /// `Result<T, E>`, otherwise its return type.
     type OriginalReturnType;
 
     /// Executes the tool's logic with the provided arguments.
@@ -51,11 +52,12 @@ pub trait IATool {
     /// * `json_string_args` - A JSON `String` containing the arguments for the tool.
     ///
     /// # Returns
-    /// The result of the original function, without any further conversion.
+    /// The result of the original function, or its `Ok` value if it returns a `Result`.
     ///
     /// # Errors
     /// Returns a [`ToolError`] if the arguments are not a valid JSON object, a required
     /// argument is missing or `null`, or a value cannot be converted to its expected type.
+    /// Returns [`ToolError::ToolFailed`] if the original function returns an error.
     fn call(&self, json_string_args: String) -> Result<Self::OriginalReturnType, ToolError>;
 
     /// Retrieves the structured definition of the tool.
@@ -74,7 +76,8 @@ pub trait IATool {
 /// that an AI model can invoke.
 #[async_trait]
 pub trait IAAsyncTool {
-    /// The actual return type of the async function wrapped by this tool.
+    /// The type of the value that the tool returns: `T` if the wrapped async function returns
+    /// `Result<T, E>`, otherwise its return type.
     type OriginalReturnType: Send;
 
     /// Executes the async tool's logic with the provided arguments.
@@ -87,11 +90,12 @@ pub trait IAAsyncTool {
     /// * `json_string_args` - A JSON `String` containing the arguments for the tool.
     ///
     /// # Returns
-    /// The result of the original async function, without any further conversion.
+    /// The result of the original async function, or its `Ok` value if it returns a `Result`.
     ///
     /// # Errors
     /// Returns a [`ToolError`] if the arguments are not a valid JSON object, a required
     /// argument is missing or `null`, or a value cannot be converted to its expected type.
+    /// Returns [`ToolError::ToolFailed`] if the original function returns an error.
     async fn call(&self, json_string_args: String) -> Result<Self::OriginalReturnType, ToolError>;
 
     /// Retrieves the structured definition of the tool.

@@ -9,7 +9,7 @@
 *   **Automatic Tool Definition:** Turn a Rust function (sync or async) into a tool with a single attribute macro.
 *   **Doc Comment Parsing:** Descriptions of the function and its arguments come from its doc comments, with defaults built from the `snake_case` names (e.g., `add_values` -> "Add values").
 *   **Checked Arguments:** Arguments arrive as JSON and are converted to the types of the function. Bad arguments return a `ToolError` instead of panicking.
-*   **Direct Return Types:** `call` returns the value of your function, with its original type.
+*   **Direct Return Types:** `call` returns the value of your function, with its original type. For a function that returns `Result<T, E>`, it returns `T`.
 *   **Tool Sets:** `ToolSet` registers several tools, describes them to the model and dispatches calls by name.
 
 ## How to Add `toli` to Your Project
@@ -18,7 +18,7 @@ Add it to your `Cargo.toml`, together with `serde_json` for the arguments of `To
 
 ```toml
 [dependencies]
-toli = "0.5.1"
+toli = "0.6.0"
 serde_json = "1.0"
 ```
 
@@ -102,7 +102,7 @@ It is generic over a descriptor type that implements `IADescriptor`: the format 
 
 ### 1. Register and Dispatch Tools
 
-Register tools with `add_tool` or `add_async_tool`. Their return types must implement `serde::Serialize`. If you return your own type, declare it `pub`, because the generated struct is public.
+Register tools with `add_tool` or `add_async_tool`. The values they return must implement `serde::Serialize`. If you return your own type, declare it `pub`, because the generated struct is public.
 
 `dispatch` takes the name of the tool and its arguments as a `serde_json::Value`: either an object, or a string that holds the object, as the OpenAI API sends it. A blank string and `null` mean no arguments. The result is serialized to JSON, so a returned `String` keeps its quotes.
 
@@ -247,7 +247,7 @@ async fn main() {
 
 ## Error Handling
 
-`call` and `dispatch` return a `ToolError` when the tool is unknown, the arguments are rejected or the result cannot be serialized. The model can often correct its call, so send the error text back to it as the result of the tool. Build the JSON with `serde_json::json!`, which escapes the text.
+`call` and `dispatch` return a `ToolError` when the tool is unknown, the arguments are rejected, your function returns an error or the result cannot be serialized. The model can often correct its call, so send the error text back to it as the result of the tool. Build the JSON with `serde_json::json!`, which escapes the text.
 
 ```rust
 use serde_json::json;
@@ -266,6 +266,45 @@ async fn main() {
     assert_eq!(output, r#"{"error":"unknown tool `missing`"}"#);
 }
 ```
+
+### Tools That Can Fail
+
+A tool can return `Result<T, E>`. The value of the tool is then `T`, and the error becomes `ToolError::ToolFailed`. `E` can be `String`, `&'static str`, any error type that is `Send + Sync + 'static`, or `anyhow::Error`.
+
+```rust
+use serde_json::json;
+use toli::open_ai::OpenAIToolDescriptor;
+use toli::{ToolSet, tool};
+
+#[tool]
+fn divide(dividend: i64, divisor: i64) -> Result<i64, String> {
+    dividend
+        .checked_div(divisor)
+        .ok_or_else(|| format!("cannot divide {dividend} by {divisor}"))
+}
+
+#[tokio::main]
+async fn main() {
+    let mut tools: ToolSet<OpenAIToolDescriptor> = ToolSet::new();
+    tools.add_tool(DivideTool);
+
+    let arguments = json!({"dividend": 1, "divisor": 0});
+    let result = tools.dispatch("divide".to_string(), arguments).await;
+
+    assert_eq!(
+        result.map_err(|error| error.to_string()),
+        Err("the tool failed: cannot divide 1 by 0".to_string())
+    );
+}
+```
+
+**Limitation:** the macros only see the name of the return type, so they treat any `Result<T, ...>` as the standard `Result`, such as `Result<T, E>` or `std::io::Result<T>`:
+
+*   Your own generic type named `Result`, different from the standard one, does not compile as the return type of a tool. Rename it.
+*   An alias named `Result` must have the type of the `Ok` value as its first parameter.
+*   An alias with another name is not recognized: the whole `Result` is the value of the tool, and its error arrives as a successful result.
+
+The message of your error reaches the model and may reach your logs, so do not put secrets or private data in it.
 
 Panics inside your own function are not caught.
 

@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{
-    Expr, FnArg, Ident, ItemFn, Lit, LitStr, Meta, Pat, PatType, ReturnType, Type,
-    parse_macro_input,
+    Expr, FnArg, GenericArgument, Ident, ItemFn, Lit, LitStr, Meta, Pat, PatType, PathArguments,
+    ReturnType, Type, parse_macro_input,
 };
 
 // Helper function to format snake_case to "Capitalized words with spaces"
@@ -192,11 +192,51 @@ fn call_body(input_fn: &ItemFn, arguments: &[(&Ident, &Type)], kind: ToolKind) -
     };
 
     let json_input = json_input_variable();
+    let function_call = quote! { #fn_name(#(#call_arguments),*) #await_call };
+    let result = call_result(function_call, &input_fn.sig.output);
 
     quote! {
         #binding toli::ToolArguments::parse(&#json_input)?;
-        Ok(#fn_name(#(#call_arguments),*) #await_call)
+        #result
     }
+}
+
+/// Generates the result of `call`. The error of a function that returns a `Result` becomes a
+/// `toli::ToolError`.
+fn call_result(function_call: TokenStream2, output: &ReturnType) -> TokenStream2 {
+    match output {
+        ReturnType::Type(_, ty) if result_value_type(ty).is_some() => {
+            let error = hidden_variable("error");
+            // Errors about an unsupported `E` point at the user's type, but lints still see
+            // the conversion as generated code.
+            let span = Span::mixed_site().located_at(ty.span());
+            let conversion = quote_spanned! {span=> #error.into() };
+            quote! { #function_call.map_err(|#error| toli::ToolError::ToolFailed(#conversion)) }
+        }
+        _ => quote! { Ok(#function_call) },
+    }
+}
+
+/// Returns `T` if the type is written as `Result<T, ...>`, with any path before `Result`.
+/// Aliases with another name are not recognized.
+fn result_value_type(ty: &Type) -> Option<&Type> {
+    let type_path = match ty {
+        Type::Path(type_path) => type_path,
+        // A type that comes from a `macro_rules!` parameter is wrapped in an invisible group.
+        Type::Group(group) => return result_value_type(&group.elem),
+        _ => return None,
+    };
+    let segment = type_path.path.segments.last()?;
+    if segment.ident != "Result" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(generics) = &segment.arguments else {
+        return None;
+    };
+    generics.args.iter().find_map(|argument| match argument {
+        GenericArgument::Type(value_type) => Some(value_type),
+        _ => None,
+    })
 }
 
 /// Generates the `(name, toli::IAArgument)` entry that describes one argument.
@@ -223,11 +263,14 @@ fn argument_definition(
     }
 }
 
-/// Determines the original return type of the function.
+/// Determines the type of the value that the tool returns: `T` for a `Result<T, E>`.
 fn get_original_return_type(input_fn: &ItemFn) -> TokenStream2 {
     match &input_fn.sig.output {
         ReturnType::Default => quote! { () },
-        ReturnType::Type(_, ty) => quote! { #ty },
+        ReturnType::Type(_, ty) => {
+            let value_type = result_value_type(ty).unwrap_or(ty);
+            quote! { #value_type }
+        }
     }
 }
 
@@ -298,6 +341,18 @@ fn expand_tool(input_fn: &ItemFn, kind: ToolKind) -> syn::Result<TokenStream2> {
 /// must implement `serde::Serialize` to be registered in a `toli::ToolSet`. It must also be
 /// a public type, because the generated struct is public and exposes it.
 ///
+/// A function can return `Result<T, E>`: the tool then returns `T`, and these rules for the
+/// return type apply to `T`. `E` must convert into `Box<dyn std::error::Error + Send + Sync>`,
+/// as `String`, `&'static str` and error types do, and it is returned as
+/// `toli::ToolError::ToolFailed`. Its message reaches the model, so it must not hold secrets.
+///
+/// Limitation: the macro only sees the name of the return type, so it treats any
+/// `Result<T, ...>` as the standard `Result`:
+/// - Your own generic type named `Result`, different from the standard one, does not compile.
+/// - An alias named `Result` must have the type of the `Ok` value as its first parameter.
+/// - An alias with another name is not recognized: the whole `Result` is the value of the tool,
+///   and its error arrives as a successful result.
+///
 /// Documentation comments (`///`) on the function will be used as the tool's description.
 /// Argument descriptions can be provided within the function's doc comment under a
 /// "Parameters:" section, e.g.:
@@ -333,7 +388,7 @@ fn expand_tool(input_fn: &ItemFn, kind: ToolKind) -> syn::Result<TokenStream2> {
 ///
 /// The generated `call` returns `Result<_, toli::ToolError>`, with an error if the input is
 /// not a valid JSON object, a required argument is missing or `null`, or a value cannot be
-/// converted to its expected type.
+/// converted to its expected type. It is also an error if the function returns one.
 #[proc_macro_attribute]
 pub fn tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_fn = parse_macro_input!(item as ItemFn);
@@ -354,6 +409,18 @@ pub fn tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `f64`, `bool`, `String`, and `Vec<T>` or `Option<T>` of a supported type. The return type
 /// must implement `serde::Serialize` to be registered in a `toli::ToolSet`. It must also be
 /// a public type, because the generated struct is public and exposes it.
+///
+/// A function can return `Result<T, E>`: the tool then returns `T`, and these rules for the
+/// return type apply to `T`. `E` must convert into `Box<dyn std::error::Error + Send + Sync>`,
+/// as `String`, `&'static str` and error types do, and it is returned as
+/// `toli::ToolError::ToolFailed`. Its message reaches the model, so it must not hold secrets.
+///
+/// Limitation: the macro only sees the name of the return type, so it treats any
+/// `Result<T, ...>` as the standard `Result`:
+/// - Your own generic type named `Result`, different from the standard one, does not compile.
+/// - An alias named `Result` must have the type of the `Ok` value as its first parameter.
+/// - An alias with another name is not recognized: the whole `Result` is the value of the tool,
+///   and its error arrives as a successful result.
 ///
 /// Documentation comments (`///`) on the function will be used as the tool's description.
 /// Argument descriptions can be provided within the function's doc comment under a
@@ -391,7 +458,7 @@ pub fn tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// The generated `call` returns `Result<_, toli::ToolError>`, with an error if the input is
 /// not a valid JSON object, a required argument is missing or `null`, or a value cannot be
-/// converted to its expected type.
+/// converted to its expected type. It is also an error if the function returns one.
 #[proc_macro_attribute]
 pub fn async_tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_fn = parse_macro_input!(item as ItemFn);

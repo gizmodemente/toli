@@ -7,7 +7,9 @@ use std::fmt;
 /// Error returned when a tool call cannot be completed.
 ///
 /// Messages never include argument values. [`ToolError::UnknownTool`] includes the requested
-/// tool name.
+/// tool name. The message of [`ToolError::ToolFailed`] is the exception, as the author of the
+/// tool writes it: it reaches the model and may reach logs, so it must not hold secrets or
+/// private data.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ToolError {
@@ -34,6 +36,11 @@ pub enum ToolError {
     },
     /// The result of a tool cannot be serialized to JSON.
     SerializeResult(serde_json::Error),
+    /// The function of the tool returned an error.
+    ///
+    /// The message already includes the message of this error, so [`Error::source`] returns
+    /// its source instead. Use this field to access or downcast the original error.
+    ToolFailed(Box<dyn Error + Send + Sync>),
 }
 
 impl fmt::Display for ToolError {
@@ -49,6 +56,7 @@ impl fmt::Display for ToolError {
             ),
             Self::UnknownTool { name } => write!(f, "unknown tool `{name}`"),
             Self::SerializeResult(_) => write!(f, "failed to serialize the tool result"),
+            Self::ToolFailed(error) => write!(f, "the tool failed: {error}"),
         }
     }
 }
@@ -57,6 +65,7 @@ impl Error for ToolError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::InvalidJson(source) | Self::SerializeResult(source) => Some(source),
+            Self::ToolFailed(error) => error.source(),
             Self::ArgumentsNotAnObject
             | Self::MissingArgument { .. }
             | Self::InvalidArgument { .. }
@@ -121,6 +130,10 @@ mod tests {
                 ToolError::SerializeResult(json_error()),
                 "failed to serialize the tool result",
             ),
+            (
+                ToolError::ToolFailed("user not found".into()),
+                "the tool failed: user not found",
+            ),
         ];
 
         for (error, message) in cases {
@@ -163,6 +176,16 @@ mod tests {
     }
 
     #[test]
+    fn tool_failures_expose_the_source_of_the_inner_error() {
+        let inner = ToolError::InvalidJson(json_error());
+        let error = ToolError::ToolFailed(Box::new(inner));
+
+        let source = error.source().expect("the inner error has a source");
+
+        assert!(source.is::<serde_json::Error>(), "{source:?}");
+    }
+
+    #[test]
     fn other_errors_have_no_source() {
         let errors = [
             ToolError::ArgumentsNotAnObject,
@@ -172,6 +195,7 @@ mod tests {
                 expected: ArgumentType::U8,
             },
             ToolError::UnknownTool { name: "add".into() },
+            ToolError::ToolFailed("user not found".into()),
         ];
 
         for error in errors {
