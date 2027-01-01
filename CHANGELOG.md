@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `toli::mcp::McpToolDescriptor`, which describes tools in the format of the Model Context Protocol (MCP).
 - `ToolError::ToolFailed`, the error of a tool whose function returned an error.
 - Functions annotated with `#[tool]` or `#[async_tool]` can return `Result<T, E>`: the tool returns `T`, and `E`
   becomes a `ToolError`.

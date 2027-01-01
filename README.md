@@ -98,7 +98,7 @@ Numbers and booleans are also accepted when the model sends them as strings. To 
 
 `ToolSet` holds synchronous and asynchronous tools and calls them by name, which is what you need when an LLM decides which tool to run.
 
-It is generic over a descriptor type that implements `IADescriptor`: the format in which tools are described to the model. Two are included: `toli::open_ai::OpenAIToolDescriptor`, for OpenAI's function calling format, a de facto standard, and `toli::claude::ClaudeToolDescriptor`, for Claude. Implement `IADescriptor` for your own type if you need another format.
+It is generic over a descriptor type that implements `IADescriptor`: the format in which tools are described to the model. Three are included: `toli::open_ai::OpenAIToolDescriptor`, for OpenAI's function calling format, a de facto standard; `toli::claude::ClaudeToolDescriptor`, for Claude; and `toli::mcp::McpToolDescriptor`, for servers of the Model Context Protocol (MCP). Implement `IADescriptor` for your own type if you need another format.
 
 ### 1. Register and Dispatch Tools
 
@@ -243,6 +243,42 @@ async fn main() {
         ])
     );
 }
+```
+
+### 4. Describe Tools for an MCP Server
+
+With `McpToolDescriptor`, the descriptors returned by `get_tools` go in the `tools` array of a `tools/list` result as they are. Run each `tools/call` request with `dispatch`, and report a `ToolError` as a result with `isError`, so that the model can react to it.
+
+`toli` does not implement the protocol or its transports: use it together with an MCP server library. Tool names should have 1 to 128 ASCII letters, digits, `_`, `-` and `.`, which `toli` does not check.
+
+```rust
+use serde_json::json;
+use toli::mcp::McpToolDescriptor;
+use toli::{ToolSet, tool};
+
+/// Doubles a number.
+#[tool]
+fn double(number: i64) -> i64 {
+    number * 2
+}
+
+let mut tools: ToolSet<McpToolDescriptor> = ToolSet::new();
+tools.add_tool(DoubleTool);
+
+assert_eq!(
+    json!({"tools": tools.get_tools()}),
+    json!({
+        "tools": [{
+            "name": "double",
+            "description": "Doubles a number.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"number": {"type": "integer", "description": "Number"}},
+                "required": ["number"]
+            }
+        }]
+    })
+);
 ```
 
 ## Error Handling
