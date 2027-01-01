@@ -1,3 +1,5 @@
+//! Tool descriptions in the function calling format of OpenAI.
+
 use crate::json_schema::{ObjectSchema, get_optional_description};
 use crate::{IADescriptor, IAToolDefinition};
 use serde::{Deserialize, Serialize};

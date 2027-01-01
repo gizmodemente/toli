@@ -1,3 +1,5 @@
+//! Tool descriptions in the format of the Anthropic Messages API.
+
 use crate::json_schema::{ObjectSchema, get_optional_description};
 use crate::{IADescriptor, IAToolDefinition};
 use serde::{Deserialize, Serialize};

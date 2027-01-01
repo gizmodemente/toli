@@ -4,6 +4,13 @@
 //! that can be used by Artificial Intelligence (AI) language models.
 //! It facilitates the creation of tools with typed arguments and descriptions,
 //! allowing AI models to interact with external functions in a structured manner.
+//!
+//! - [`tool`] and [`async_tool`] turn a function into a tool. It can return a `Result`.
+//! - [`ToolSet`] registers tools, describes them to the model and dispatches calls by name.
+//! - [`open_ai`], [`claude`] and [`mcp`] hold the formats in which tools are described.
+//! - [`ToolError`] is the error of a call that cannot be completed.
+//!
+//! The [README](https://github.com/gizmodemente/toli#readme) explains each part with examples.
 
 mod argument;
 pub mod claude;

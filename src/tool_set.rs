@@ -1,3 +1,5 @@
+//! Registration, description and dispatch of tools.
+
 use crate::{IAAsyncTool, IATool, IAToolDefinition, ToolError};
 use serde::Serialize;
 use serde_json::Value;

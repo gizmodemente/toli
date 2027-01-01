@@ -10,7 +10,9 @@
 *   **Doc Comment Parsing:** Descriptions of the function and its arguments come from its doc comments, with defaults built from the `snake_case` names (e.g., `add_values` -> "Add values").
 *   **Checked Arguments:** Arguments arrive as JSON and are converted to the types of the function. Bad arguments return a `ToolError` instead of panicking.
 *   **Direct Return Types:** `call` returns the value of your function, with its original type. For a function that returns `Result<T, E>`, it returns `T`.
+*   **Tools That Can Fail:** A function can return `Result<T, E>`, and its error reaches the caller as a `ToolError`.
 *   **Tool Sets:** `ToolSet` registers several tools, describes them to the model and dispatches calls by name.
+*   **Several Formats:** Tools can be described for OpenAI, for Claude and for servers of the Model Context Protocol (MCP), or in a format of your own.
 
 ## How to Add `toli` to Your Project
 
